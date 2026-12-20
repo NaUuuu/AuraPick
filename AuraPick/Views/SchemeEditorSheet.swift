@@ -106,7 +106,7 @@ struct SchemeEditorSheet: View {
                     .shadow(color: selectedTheme.primary.opacity(0.35), radius: 10, x: 0, y: 4)
                 Image(systemName: selectedIcon)
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -117,13 +117,13 @@ struct SchemeEditorSheet: View {
                     if setAsDefault {
                         Label("默认", systemImage: "star.fill")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.orange)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Color.orange.opacity(0.15), in: Capsule())
                     }
                 }
-                Text("\(selectedTheme.title)主题 · iOS 27 液态玻璃风格")
+                Text("\(selectedTheme.title)主题 · 支持分组随机")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -141,7 +141,7 @@ struct SchemeEditorSheet: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-            TextField("例如：午餐选择、抽奖池、今日任务...", text: $name)
+            TextField("例如：午餐选择、分组抽签、今日任务...", text: $name)
                 .focused($isNameFocused)
                 .font(.body)
                 .submitLabel(.done)
@@ -178,7 +178,7 @@ struct SchemeEditorSheet: View {
                                 )
                             Text(theme.title)
                                 .font(.footnote.weight(isSelected ? .semibold : .medium))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -203,12 +203,18 @@ struct SchemeEditorSheet: View {
 
     private var iconSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("方案图标")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+            HStack {
+                Text("方案图标")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(PresetIconCatalog.allIcons.count) 款可选")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 4)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 9)], spacing: 9) {
                 ForEach(PresetIconCatalog.allIcons, id: \.self) { symbol in
                     let isSelected = selectedIcon == symbol
                     Button {
@@ -218,14 +224,14 @@ struct SchemeEditorSheet: View {
                         }
                     } label: {
                         Image(systemName: symbol)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .frame(width: 48, height: 48)
+                            .frame(width: 44, height: 44)
                             .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
                                     .fill(isSelected ? AnyShapeStyle(selectedTheme.gradient) : AnyShapeStyle(Color.primary.opacity(0.05)))
                             )
-                            .shadow(color: isSelected ? selectedTheme.primary.opacity(0.32) : .clear, radius: 8, y: 3)
+                            .shadow(color: isSelected ? selectedTheme.primary.opacity(0.30) : .clear, radius: 7, y: 3)
                     }
                     .buttonStyle(TactileScaleButtonStyle())
                 }
@@ -272,7 +278,7 @@ struct SchemeEditorSheet: View {
                 .innerGlassWell(cornerRadius: 16)
                 .overlay(alignment: .topLeading) {
                     if initialOptionsText.isEmpty {
-                        Text("每行输入一个可选项，或用逗号分隔\n也可以创建后再逐条添加")
+                        Text("每行输入一个可选项，或用逗号分隔\n创建后也可以随时添加多个分组")
                             .font(.callout)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 16)

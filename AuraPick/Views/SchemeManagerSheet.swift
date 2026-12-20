@@ -110,7 +110,7 @@ struct SchemeManagerSheet: View {
                 } label: {
                     Text("取消默认")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.orange)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(Color.orange.opacity(0.14), in: Capsule())
@@ -161,20 +161,20 @@ struct SchemeManagerSheet: View {
                             .shadow(color: preset.theme.primary.opacity(0.28), radius: 7, y: 3)
                         Image(systemName: preset.icon)
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.white)
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(preset.name)
                                 .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                                 .lineLimit(1)
 
                             if isActive {
                                 Text("当前")
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.white)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
                                     .background(preset.theme.gradient, in: Capsule())
@@ -183,20 +183,20 @@ struct SchemeManagerSheet: View {
                             if isDefault {
                                 Text("默认")
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(Color.orange)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
                                     .background(Color.orange.opacity(0.16), in: Capsule())
                             }
                         }
 
-                        Text("\(preset.options.count) 个选项 · \(preset.ruleDescription)")
+                        Text(presetMetaText(for: preset))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
 
                         if let last = preset.lastResult {
-                            Text("上次结果：\(last.formattedSummary)")
+                            Text("上次结果：\(last.compactSummary)")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
@@ -274,6 +274,13 @@ struct SchemeManagerSheet: View {
         )
     }
 
+    private func presetMetaText(for preset: RandomPreset) -> String {
+        if preset.isMultiGroup {
+            return "\(preset.groups.count) 个分组 · \(preset.totalOptionsCount) 项 · \(preset.ruleDescription)"
+        }
+        return "\(preset.totalOptionsCount) 个选项 · \(preset.ruleDescription)"
+    }
+
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("外观模式")
@@ -322,7 +329,7 @@ struct SchemeManagerSheet: View {
                 Text("新建随机方案")
                     .font(.system(size: 16, weight: .semibold, design: .rounded))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.white)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .background(store.activePreset.theme.gradient, in: Capsule())

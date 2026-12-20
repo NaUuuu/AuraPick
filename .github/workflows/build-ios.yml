@@ -112,7 +112,7 @@ jobs:
         run: |
           TAG="v${APP_VERSION}"
           SHORT_SHA="${GITHUB_SHA::7}"
-          NOTES="AuraPick iOS 无签名安装包（arm64）\n\n- 版本号：\`${APP_VERSION}\` (Build \`${APP_BUILD}\`)\n- 提交：\`${SHORT_SHA}\`\n- 适配：iOS 16.0+ / iOS 26–27 Liquid Glass，完美适配 iPhone 14 Plus 刘海屏及全系 iPhone"
+          NOTES="AuraPick ${TAG} (Build ${APP_BUILD})"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${IPA_NAME}" --clobber
           else

@@ -5,20 +5,11 @@ struct MainContentView: View {
     @EnvironmentObject private var store: PresetStore
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var newOptionText: String = ""
-    @State private var editingOptionID: UUID?
-    @State private var editingOptionText: String = ""
-    @State private var isReorderMode: Bool = false
-
     @State private var showSchemeManager: Bool = false
     @State private var showQuickCreateScheme: Bool = false
-    @State private var showBatchAdd: Bool = false
+    @State private var batchAddTarget: BatchAddOptionsSheet.Target?
     @State private var showHistory: Bool = false
-    @State private var showClearOptionsConfirm: Bool = false
     @State private var editingActiveScheme: RandomPreset?
-
-    @FocusState private var isNewOptionFocused: Bool
-    @FocusState private var isInlineEditFocused: Bool
 
     private var preset: RandomPreset {
         store.activePreset
@@ -54,9 +45,11 @@ struct MainContentView: View {
 
                     resultStageCard
 
-                    drawRulesCard
+                    if !preset.isMultiGroup, let onlyGroup = preset.groups.first {
+                        singleGroupRulesCard(for: onlyGroup)
+                    }
 
-                    optionsSectionCard
+                    groupsWorkspaceSection
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
@@ -86,31 +79,13 @@ struct MainContentView: View {
             SchemeEditorSheet(mode: .edit(target))
                 .environmentObject(store)
         }
-        .sheet(isPresented: $showBatchAdd) {
-            BatchAddOptionsSheet()
+        .sheet(item: $batchAddTarget) { target in
+            BatchAddOptionsSheet(target: target)
                 .environmentObject(store)
         }
         .sheet(isPresented: $showHistory) {
             DrawHistorySheet()
                 .environmentObject(store)
-        }
-        .confirmationDialog(
-            "清空「\(preset.name)」的全部可选项？",
-            isPresented: $showClearOptionsConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("全部清空", role: .destructive) {
-                Haptics.medium()
-                cancelInlineEdit()
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                    store.clearAllOptions()
-                }
-            }
-            Button("取消", role: .cancel) {}
-        }
-        .onChange(of: store.activePresetID) { _ in
-            cancelInlineEdit()
-            isReorderMode = false
         }
     }
 
@@ -130,20 +105,20 @@ struct MainContentView: View {
                             .shadow(color: theme.primary.opacity(0.32), radius: 8, y: 3)
                         Image(systemName: preset.icon)
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.white)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(preset.name)
                                 .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                                 .lineLimit(1)
 
                             if store.isDefault(preset) {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(Color.orange)
                             }
 
                             Image(systemName: "chevron.down")
@@ -170,7 +145,7 @@ struct MainContentView: View {
                 } label: {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .frame(width: 40, height: 40)
                         .liquidGlassCapsule()
                 }
@@ -198,7 +173,10 @@ struct MainContentView: View {
         let startupHint = store.isDefault(preset)
             ? "默认启动方案"
             : (store.defaultPreset == nil ? "记住上次打开" : "临时切换中")
-        return "\(startupHint) · \(preset.options.count) 个可选项"
+        if preset.isMultiGroup {
+            return "\(startupHint) · \(preset.groups.count) 个分组 · \(preset.totalOptionsCount) 项"
+        }
+        return "\(startupHint) · \(preset.totalOptionsCount) 个可选项"
     }
 
     // MARK: - Horizontal Quick Scheme Switcher
@@ -356,7 +334,7 @@ struct MainContentView: View {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.caption2)
                         .foregroundStyle(theme.primary)
-                    Text("已自动保存 · 共 \(result.items.count) 项 · \(result.allowDuplicates ? "可重复" : "不重复")")
+                    Text(resultFooterText(for: result))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
@@ -369,77 +347,27 @@ struct MainContentView: View {
         .liquidGlassCard(cornerRadius: 30, tint: theme.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
     }
 
+    private func resultFooterText(for result: DrawResult) -> String {
+        if result.isMultiGroup {
+            return "已自动保存 · \(result.groupResults.count) 个分组 · 共抽出 \(result.totalCount) 项"
+        }
+        if let single = result.groupResults.first {
+            return "已自动保存 · 共 \(single.items.count) 项 · \(single.allowDuplicates ? "可重复" : "不重复")"
+        }
+        return "已自动保存"
+    }
+
     @ViewBuilder
     private var resultStageBody: some View {
         if store.isRolling {
             rollingStageView
-        } else if let result = preset.lastResult, !result.items.isEmpty {
-            if result.items.count == 1, let single = result.items.first {
-                VStack(spacing: 8) {
-                    Text(single.name)
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: colorScheme == .dark
-                                    ? [.white, theme.secondary.opacity(0.95)]
-                                    : [.primary, theme.primary],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.55)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 22)
-                        .frame(maxWidth: .infinity)
-                        .innerGlassWell(cornerRadius: 22)
-                }
-                .id(result.id)
-                .transition(.scale(scale: 0.92).combined(with: .opacity))
-            } else {
-                VStack(spacing: 12) {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 130), spacing: 10)],
-                        spacing: 10
-                    ) {
-                        ForEach(result.items) { entry in
-                            HStack(spacing: 8) {
-                                Text("\(entry.order)")
-                                    .font(.caption2.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .frame(width: 22, height: 22)
-                                    .background(theme.gradient, in: Circle())
-
-                                Text(entry.name)
-                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.8)
-                                    .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 11)
-                            .innerGlassWell(cornerRadius: 16)
-                        }
-                    }
-
-                    let summary = result.duplicateSummary
-                    if result.allowDuplicates && summary.count < result.items.count {
-                        let summaryText = summary
-                            .map { "\($0.name) ×\($0.count)" }
-                            .joined(separator: "  ·  ")
-                        Text("频次统计：\(summaryText)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 8)
-                    }
-                }
-                .id(result.id)
-                .transition(.scale(scale: 0.94).combined(with: .opacity))
+        } else if let result = preset.lastResult, !result.allItems.isEmpty {
+            if result.isMultiGroup {
+                multiGroupResultView(groupResults: result.groupResults, isPreview: false)
+                    .id(result.id)
+                    .transition(.scale(scale: 0.95).combined(with: .opacity))
+            } else if let singleGroup = result.groupResults.first {
+                singleGroupResultView(groupResult: singleGroup, resultID: result.id)
             }
         } else {
             VStack(spacing: 10) {
@@ -465,41 +393,52 @@ struct MainContentView: View {
         }
     }
 
-    private var rollingStageView: some View {
-        let previews = store.rollingPreviewNames
-        return Group {
-            if previews.count <= 1 {
-                Text(previews.first ?? "...")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .foregroundStyle(theme.primary)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.6)
-                    .padding(.vertical, 24)
+    @ViewBuilder
+    private func singleGroupResultView(groupResult: GroupDrawResult, resultID: UUID) -> some View {
+        if groupResult.items.count == 1, let single = groupResult.items.first {
+            VStack(spacing: 8) {
+                Text(single.name)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: colorScheme == .dark
+                                ? [Color.white, theme.secondary.opacity(0.95)]
+                                : [Color.primary, theme.primary],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.55)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 22)
                     .frame(maxWidth: .infinity)
                     .innerGlassWell(cornerRadius: 22)
-            } else {
+            }
+            .id(resultID)
+            .transition(.scale(scale: 0.92).combined(with: .opacity))
+        } else {
+            VStack(spacing: 12) {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 130), spacing: 10)],
                     spacing: 10
                 ) {
-                    ForEach(Array(previews.enumerated()), id: \.offset) { offset, title in
+                    ForEach(groupResult.items) { entry in
                         HStack(spacing: 8) {
-                            Text("\(offset + 1)")
+                            Text("\(entry.order)")
                                 .font(.caption2.weight(.bold).monospacedDigit())
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.white)
                                 .frame(width: 22, height: 22)
-                                .background(
-                                    LinearGradient(
-                                        colors: [theme.primary.opacity(0.75), theme.secondary.opacity(0.75)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    in: Circle()
-                                )
-                            Text(title)
+                                .background(theme.gradient, in: Circle())
+
+                            Text(entry.name)
                                 .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color.primary.opacity(0.75))
-                                .lineLimit(1)
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                                .multilineTextAlignment(.leading)
+
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 12)
@@ -507,24 +446,168 @@ struct MainContentView: View {
                         .innerGlassWell(cornerRadius: 16)
                     }
                 }
+
+                let summary = groupResult.duplicateSummary
+                if groupResult.allowDuplicates && summary.count < groupResult.items.count {
+                    let summaryText = summary
+                        .map { "\($0.name) ×\($0.count)" }
+                        .joined(separator: "  ·  ")
+                    Text("频次统计：\(summaryText)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 8)
+                }
+            }
+            .id(resultID)
+            .transition(.scale(scale: 0.94).combined(with: .opacity))
+        }
+    }
+
+    private func multiGroupResultView(groupResults: [GroupDrawResult], isPreview: Bool) -> some View {
+        VStack(spacing: 11) {
+            ForEach(Array(groupResults.enumerated()), id: \.element.id) { gIndex, groupRes in
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 6) {
+                        Text("\(gIndex + 1)")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            .frame(width: 19, height: 19)
+                            .background(theme.gradient, in: Circle())
+
+                        Text(groupRes.groupName)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+
+                        Spacer()
+
+                        Text("抽 \(groupRes.items.count) 项 · \(groupRes.allowDuplicates ? "可重复" : "不重复")")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if groupRes.items.count == 1, let only = groupRes.items.first {
+                        Text(only.name)
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundStyle(isPreview ? theme.primary.opacity(0.8) : Color.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(theme.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    } else {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 112), spacing: 8)],
+                            spacing: 8
+                        ) {
+                            ForEach(groupRes.items) { entry in
+                                HStack(spacing: 6) {
+                                    Text("\(entry.order)")
+                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(theme.primary)
+                                        .frame(width: 19, height: 19)
+                                        .background(theme.primary.opacity(0.14), in: Circle())
+
+                                    Text(entry.name)
+                                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(isPreview ? Color.primary.opacity(0.75) : Color.primary)
+                                        .lineLimit(2)
+                                        .minimumScaleFactor(0.8)
+
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(theme.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                        }
+                    }
+
+                    if !isPreview {
+                        let summary = groupRes.duplicateSummary
+                        if groupRes.allowDuplicates && summary.count < groupRes.items.count {
+                            let summaryText = summary
+                                .map { "\($0.name) ×\($0.count)" }
+                                .joined(separator: " · ")
+                            Text("频次：\(summaryText)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(13)
+                .innerGlassWell(cornerRadius: 18)
             }
         }
     }
 
-    // MARK: - Draw Rules Control Card
+    private var rollingStageView: some View {
+        let previews = store.rollingPreviewGroups
+        return Group {
+            if previews.count > 1 {
+                multiGroupResultView(groupResults: previews, isPreview: true)
+            } else if let firstGroup = previews.first {
+                if firstGroup.items.count <= 1 {
+                    Text(firstGroup.items.first?.name ?? "...")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundStyle(theme.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity)
+                        .innerGlassWell(cornerRadius: 22)
+                } else {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 130), spacing: 10)],
+                        spacing: 10
+                    ) {
+                        ForEach(firstGroup.items) { entry in
+                            HStack(spacing: 8) {
+                                Text("\(entry.order)")
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [theme.primary.opacity(0.75), theme.secondary.opacity(0.75)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        in: Circle()
+                                    )
+                                Text(entry.name)
+                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(Color.primary.opacity(0.75))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .innerGlassWell(cornerRadius: 16)
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+                    .tint(theme.primary)
+            }
+        }
+    }
 
-    private var drawRulesCard: some View {
+    // MARK: - Single-Group Rules Card
+
+    private func singleGroupRulesCard(for group: OptionGroup) -> some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("每次随机数量")
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                     Text(
-                        preset.allowDuplicates
+                        group.allowDuplicates
                             ? "已允许重复，可自由设置 1–99 项"
-                            : (preset.options.isEmpty
+                            : (group.options.isEmpty
                                 ? "请先添加可选项"
-                                : "不重复模式下最多抽 \(preset.options.count) 项")
+                                : "不重复模式下最多抽 \(group.options.count) 项")
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -535,16 +618,16 @@ struct MainContentView: View {
                 HStack(spacing: 4) {
                     Button {
                         Haptics.selection()
-                        store.decrementPickCount()
+                        store.decrementPickCount(in: group.id)
                     } label: {
                         Image(systemName: "minus")
                             .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(preset.clampedPickCount > 1 ? Color.primary : Color.secondary.opacity(0.4))
+                            .foregroundStyle(group.clampedPickCount > 1 ? Color.primary : Color.secondary.opacity(0.4))
                             .frame(width: 36, height: 34)
                     }
-                    .disabled(preset.clampedPickCount <= 1)
+                    .disabled(group.clampedPickCount <= 1)
 
-                    Text("\(preset.clampedPickCount)")
+                    Text("\(group.clampedPickCount)")
                         .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(theme.primary)
                         .frame(minWidth: 34)
@@ -552,14 +635,14 @@ struct MainContentView: View {
 
                     Button {
                         Haptics.selection()
-                        store.incrementPickCount()
+                        store.incrementPickCount(in: group.id)
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(preset.clampedPickCount < preset.effectiveMaxPickCount ? Color.primary : Color.secondary.opacity(0.4))
+                            .foregroundStyle(group.clampedPickCount < group.effectiveMaxPickCount ? Color.primary : Color.secondary.opacity(0.4))
                             .frame(width: 36, height: 34)
                     }
-                    .disabled(preset.clampedPickCount >= preset.effectiveMaxPickCount)
+                    .disabled(group.clampedPickCount >= group.effectiveMaxPickCount)
                 }
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
@@ -573,7 +656,7 @@ struct MainContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("允许重复")
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    Text(preset.allowDuplicates ? "同一可选项在单次抽取中可重复出现" : "单次抽出的所有结果互不重复")
+                    Text(group.allowDuplicates ? "同一可选项在单次抽取中可重复出现" : "单次抽出的所有结果互不重复")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -583,11 +666,11 @@ struct MainContentView: View {
                 Toggle(
                     "允许重复",
                     isOn: Binding(
-                        get: { preset.allowDuplicates },
+                        get: { group.allowDuplicates },
                         set: { newValue in
                             Haptics.selection()
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                store.setAllowDuplicates(newValue)
+                                store.setAllowDuplicates(newValue, in: group.id)
                             }
                         }
                     )
@@ -600,272 +683,82 @@ struct MainContentView: View {
         .liquidGlassCard(cornerRadius: 26)
     }
 
-    // MARK: - Options Management Card
+    // MARK: - Groups Workspace Section
 
-    private var optionsSectionCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Text("可选项")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
+    private var groupsWorkspaceSection: some View {
+        VStack(spacing: 14) {
+            if preset.isMultiGroup {
+                HStack(spacing: 8) {
+                    Text("选项分组")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
 
-                Text("\(preset.options.count)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(theme.primary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(theme.primary.opacity(0.13), in: Capsule())
-
-                Spacer()
-
-                Button {
-                    Haptics.light()
-                    showBatchAdd = true
-                } label: {
-                    Label("批量", systemImage: "text.badge.plus")
+                    Text("\(preset.groups.count) 组 · 共 \(preset.totalOptionsCount) 项")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(theme.primary.opacity(0.11), in: Capsule())
-                }
-                .buttonStyle(TactileScaleButtonStyle())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(theme.primary.opacity(0.12), in: Capsule())
 
-                if preset.options.count > 1 {
-                    Button {
-                        Haptics.selection()
-                        cancelInlineEdit()
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                            isReorderMode.toggle()
-                        }
-                    } label: {
-                        Image(systemName: isReorderMode ? "checkmark" : "arrow.up.arrow.down")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(isReorderMode ? Color.white : Color.secondary)
-                            .frame(width: 30, height: 28)
-                            .background(
-                                Capsule().fill(
-                                    isReorderMode
-                                        ? AnyShapeStyle(theme.gradient)
-                                        : AnyShapeStyle(Color.primary.opacity(0.06))
-                                )
-                            )
-                    }
-                    .buttonStyle(TactileScaleButtonStyle())
-                    .accessibilityLabel(isReorderMode ? "完成排序" : "调整顺序")
-                }
+                    Spacer()
 
-                if !preset.options.isEmpty {
                     Button {
                         Haptics.light()
-                        showClearOptionsConfirm = true
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                            store.addGroup()
+                        }
                     } label: {
-                        Image(systemName: "trash")
+                        Label("新增分组", systemImage: "plus")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 30, height: 28)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .foregroundStyle(theme.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .liquidGlassCapsule(tint: theme.primary.opacity(0.10))
                     }
                     .buttonStyle(TactileScaleButtonStyle())
-                    .accessibilityLabel("清空可选项")
                 }
+                .padding(.horizontal, 4)
             }
 
-            // Quick-add input row
-            HStack(spacing: 10) {
-                TextField("输入新选项名称，点击 + 或回车添加", text: $newOptionText)
-                    .focused($isNewOptionFocused)
-                    .font(.subheadline)
-                    .submitLabel(.done)
-                    .onSubmit {
-                        submitNewOption()
+            ForEach(Array(preset.groups.enumerated()), id: \.element.id) { gIndex, group in
+                OptionGroupCardView(
+                    group: group,
+                    groupIndex: gIndex,
+                    totalGroups: preset.groups.count,
+                    theme: theme,
+                    isMultiGroup: preset.isMultiGroup,
+                    onRequestBatchAdd: { target in
+                        batchAddTarget = target
+                    },
+                    onRequestAddGroup: {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                            store.addGroup()
+                        }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .innerGlassWell(cornerRadius: 16)
+                )
+            }
 
+            if preset.isMultiGroup {
                 Button {
-                    submitNewOption()
+                    Haptics.light()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                        store.addGroup()
+                    }
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(
-                            Circle().fill(
-                                newOptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    ? AnyShapeStyle(theme.primary.opacity(0.35))
-                                    : AnyShapeStyle(theme.gradient)
-                            )
-                        )
-                        .shadow(
-                            color: newOptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? .clear
-                                : theme.primary.opacity(0.32),
-                            radius: 8,
-                            y: 3
-                        )
+                    HStack(spacing: 7) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("添加新分组")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(theme.primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .liquidGlassCard(cornerRadius: 22, tint: theme.primary.opacity(0.06), interactive: true)
                 }
                 .buttonStyle(TactileScaleButtonStyle())
-                .disabled(newOptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("添加可选项")
-            }
-
-            // Options list
-            if preset.options.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 26, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text("还没有可选项")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text("在上方输入自定义名称，或点右上角「批量」快速导入")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .innerGlassWell(cornerRadius: 18)
-            } else {
-                LazyVStack(spacing: 9) {
-                    ForEach(Array(preset.options.enumerated()), id: \.element.id) { index, option in
-                        optionRow(option: option, index: index)
-                    }
-                }
             }
         }
-        .padding(18)
-        .liquidGlassCard(cornerRadius: 26)
-    }
-
-    private func optionRow(option: RandomOption, index: Int) -> some View {
-        let isEditing = editingOptionID == option.id
-
-        return HStack(spacing: 10) {
-            Text("\(index + 1)")
-                .font(.caption.weight(.bold).monospacedDigit())
-                .foregroundStyle(theme.primary)
-                .frame(width: 26, height: 26)
-                .background(theme.primary.opacity(0.12), in: Circle())
-
-            if isEditing {
-                TextField("选项名称", text: $editingOptionText)
-                    .focused($isInlineEditFocused)
-                    .font(.subheadline.weight(.medium))
-                    .submitLabel(.done)
-                    .onSubmit {
-                        commitInlineEdit(for: option.id)
-                    }
-
-                Button {
-                    commitInlineEdit(for: option.id)
-                } label: {
-                    Image(systemName: "checkmark")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(theme.gradient, in: Circle())
-                }
-                .buttonStyle(TactileScaleButtonStyle())
-
-                Button {
-                    cancelInlineEdit()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
-                        .background(Color.primary.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(TactileScaleButtonStyle())
-            } else {
-                Button {
-                    if !isReorderMode {
-                        beginInlineEdit(for: option)
-                    }
-                } label: {
-                    HStack {
-                        Text(option.name)
-                            .font(.system(size: 15, weight: .medium, design: .rounded))
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if isReorderMode {
-                    HStack(spacing: 6) {
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                store.moveOption(id: option.id, direction: -1)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.up")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(index > 0 ? Color.primary : Color.secondary.opacity(0.4))
-                                .frame(width: 30, height: 30)
-                                .background(Color.primary.opacity(0.06), in: Circle())
-                        }
-                        .disabled(index == 0)
-
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                store.moveOption(id: option.id, direction: 1)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(index < preset.options.count - 1 ? Color.primary : Color.secondary.opacity(0.4))
-                                .frame(width: 30, height: 30)
-                                .background(Color.primary.opacity(0.06), in: Circle())
-                        }
-                        .disabled(index >= preset.options.count - 1)
-                    }
-                } else {
-                    HStack(spacing: 6) {
-                        Button {
-                            beginInlineEdit(for: option)
-                        } label: {
-                            Image(systemName: "pencil")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .background(Color.primary.opacity(0.05), in: Circle())
-                        }
-                        .buttonStyle(TactileScaleButtonStyle())
-                        .accessibilityLabel("重命名选项")
-
-                        Button {
-                            Haptics.light()
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                                store.deleteOption(id: option.id)
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .background(Color.primary.opacity(0.05), in: Circle())
-                        }
-                        .buttonStyle(TactileScaleButtonStyle())
-                        .accessibilityLabel("删除选项")
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .innerGlassWell(cornerRadius: 16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(isEditing ? theme.primary.opacity(0.65) : Color.clear, lineWidth: 1.2)
-        )
     }
 
     // MARK: - Pinned Bottom Draw Action Dock
@@ -873,8 +766,7 @@ struct MainContentView: View {
     private var floatingBottomActionDock: some View {
         VStack(spacing: 0) {
             Button {
-                isNewOptionFocused = false
-                cancelInlineEdit()
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 Haptics.medium()
                 store.performDraw()
             } label: {
@@ -901,7 +793,7 @@ struct MainContentView: View {
                             .background(Color.white.opacity(0.20), in: Capsule())
                     }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 58)
                 .background(
@@ -915,7 +807,7 @@ struct MainContentView: View {
                     Capsule()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [.white.opacity(0.55), .white.opacity(0.12)],
+                                colors: [Color.white.opacity(0.55), Color.white.opacity(0.12)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
@@ -967,7 +859,7 @@ struct MainContentView: View {
                 .foregroundStyle(theme.primary)
             Text(message)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 16)
@@ -976,40 +868,6 @@ struct MainContentView: View {
     }
 
     // MARK: - Helpers
-
-    private func submitNewOption() {
-        let trimmed = newOptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        Haptics.light()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-            store.addOption(named: trimmed)
-            newOptionText = ""
-        }
-    }
-
-    private func beginInlineEdit(for option: RandomOption) {
-        Haptics.selection()
-        editingOptionID = option.id
-        editingOptionText = option.name
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            isInlineEditFocused = true
-        }
-    }
-
-    private func commitInlineEdit(for id: UUID) {
-        let trimmed = editingOptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            Haptics.light()
-            store.renameOption(id: id, newName: trimmed)
-        }
-        cancelInlineEdit()
-    }
-
-    private func cancelInlineEdit() {
-        editingOptionID = nil
-        editingOptionText = ""
-        isInlineEditFocused = false
-    }
 
     private func formatResultTime(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) {

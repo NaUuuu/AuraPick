@@ -44,7 +44,7 @@ struct DrawHistorySheet: View {
                                         if index == 0 {
                                             Text("最近一次")
                                                 .font(.caption2.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(Color.white)
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 3)
                                                 .background(preset.theme.gradient, in: Capsule())
@@ -55,7 +55,7 @@ struct DrawHistorySheet: View {
 
                                         Spacer()
 
-                                        Text("抽 \(record.items.count) 项 · \(record.allowDuplicates ? "可重复" : "不重复")")
+                                        Text(recordBadgeText(for: record))
                                             .font(.caption2.weight(.medium))
                                             .foregroundStyle(.secondary)
 
@@ -73,10 +73,30 @@ struct DrawHistorySheet: View {
                                         .buttonStyle(TactileScaleButtonStyle())
                                     }
 
-                                    Text(record.formattedSummary)
-                                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.primary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    if record.isMultiGroup {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            ForEach(record.groupResults) { groupRes in
+                                                HStack(alignment: .top, spacing: 8) {
+                                                    Text(groupRes.groupName)
+                                                        .font(.caption.weight(.semibold))
+                                                        .foregroundStyle(preset.theme.primary)
+                                                        .padding(.horizontal, 8)
+                                                        .padding(.vertical, 3)
+                                                        .background(preset.theme.primary.opacity(0.12), in: Capsule())
+
+                                                    Text(groupRes.items.map(\.name).joined(separator: "、"))
+                                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                                        .foregroundStyle(Color.primary)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text(record.formattedSummary)
+                                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(Color.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                                 .padding(16)
                                 .liquidGlassCard(cornerRadius: 22)
@@ -96,7 +116,7 @@ struct DrawHistorySheet: View {
                         Button("清空", role: .destructive) {
                             showClearConfirm = true
                         }
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.red)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -115,5 +135,15 @@ struct DrawHistorySheet: View {
             }
         }
         .adaptiveSheetRadius(32)
+    }
+
+    private func recordBadgeText(for record: DrawResult) -> String {
+        if record.isMultiGroup {
+            return "\(record.groupResults.count) 组 · 共 \(record.totalCount) 项"
+        }
+        if let single = record.groupResults.first {
+            return "抽 \(single.items.count) 项 · \(single.allowDuplicates ? "可重复" : "不重复")"
+        }
+        return "共 \(record.totalCount) 项"
     }
 }

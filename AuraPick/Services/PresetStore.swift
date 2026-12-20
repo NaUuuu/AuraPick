@@ -9,13 +9,13 @@ final class PresetStore: ObservableObject {
     @Published var appearance: AppAppearance
 
     @Published var isRolling: Bool = false
-    @Published var rollingPreviewNames: [String] = []
+    @Published var rollingPreviewGroups: [GroupDrawResult] = []
     @Published var toastMessage: String?
 
     private var rollingTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
-    private static let userDefaultsKey = "com.nauuuu.aurapick.persisted_state.v1"
+    private static let userDefaultsKey = "com.aurapick.persisted_state.v1"
     private static let maxHistoryCount = 30
 
     private static var stateFileURL: URL {
@@ -79,11 +79,15 @@ final class PresetStore: ObservableObject {
         defaultPresetID == preset.id
     }
 
+    private func groupIndex(for groupID: UUID, in presetIdx: Int) -> Int? {
+        presets[presetIdx].groups.firstIndex(where: { $0.id == groupID })
+    }
+
     // MARK: - Persistence
 
     func save() {
         let state = PersistedAppState(
-            schemaVersion: 1,
+            schemaVersion: 2,
             presets: presets,
             defaultPresetID: defaultPresetID,
             lastActivePresetID: activePresetID,
@@ -116,7 +120,7 @@ final class PresetStore: ObservableObject {
 
         let starters = makeStarterPresets()
         return PersistedAppState(
-            schemaVersion: 1,
+            schemaVersion: 2,
             presets: starters,
             defaultPresetID: nil,
             lastActivePresetID: starters.first?.id,
@@ -149,13 +153,18 @@ final class PresetStore: ObservableObject {
             .filter { !$0.isEmpty }
             .map { RandomOption(name: $0) }
 
+        let initialGroup = OptionGroup(
+            name: "默认分组",
+            options: parsedOptions,
+            pickCount: 1,
+            allowDuplicates: false
+        )
+
         let newPreset = RandomPreset(
             name: finalName,
             icon: icon,
             theme: theme,
-            options: parsedOptions,
-            pickCount: 1,
-            allowDuplicates: false
+            groups: [initialGroup]
         )
         presets.append(newPreset)
         cancelRollingAnimation()
@@ -197,14 +206,19 @@ final class PresetStore: ObservableObject {
 
     func duplicatePreset(id: UUID) {
         guard let source = presets.first(where: { $0.id == id }) else { return }
-        let copiedOptions = source.options.map { RandomOption(name: $0.name) }
+        let copiedGroups = source.groups.map { group in
+            OptionGroup(
+                name: group.name,
+                options: group.options.map { RandomOption(name: $0.name) },
+                pickCount: group.pickCount,
+                allowDuplicates: group.allowDuplicates
+            )
+        }
         let copy = RandomPreset(
             name: "\(source.name) 副本",
             icon: source.icon,
             theme: source.theme,
-            options: copiedOptions,
-            pickCount: source.pickCount,
-            allowDuplicates: source.allowDuplicates,
+            groups: copiedGroups,
             lastResult: nil,
             history: []
         )
@@ -260,19 +274,83 @@ final class PresetStore: ObservableObject {
         save()
     }
 
-    // MARK: - Options Management (Active Preset)
+    // MARK: - Group Management (Active Preset)
 
-    func addOption(named rawName: String) {
-        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = activePresetIndex else { return }
-        presets[idx].options.append(RandomOption(name: trimmed))
-        presets[idx].pickCount = presets[idx].clampedPickCount
-        presets[idx].updatedAt = Date()
+    @discardableResult
+    func addGroup(named rawName: String? = nil) -> OptionGroup? {
+        guard let presetIdx = activePresetIndex else { return nil }
+        if presets[presetIdx].groups.count == 1 && presets[presetIdx].groups[0].name == "默认分组" {
+            presets[presetIdx].groups[0].name = "第一组"
+        }
+        let nextIndex = presets[presetIdx].groups.count + 1
+        let defaultName = Self.chineseGroupTitle(for: nextIndex)
+        let finalName = (rawName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? defaultName
+        let newGroup = OptionGroup(name: finalName, options: [], pickCount: 1, allowDuplicates: false)
+        presets[presetIdx].groups.append(newGroup)
+        presets[presetIdx].updatedAt = Date()
+        save()
+        showToast("已添加分组「\(finalName)」")
+        return newGroup
+    }
+
+    func renameGroup(groupID: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        presets[presetIdx].groups[gIdx].name = trimmed
+        presets[presetIdx].updatedAt = Date()
         save()
     }
 
-    func addOptionsBatch(from rawText: String) -> Int {
-        guard let idx = activePresetIndex else { return 0 }
+    func deleteGroup(groupID: UUID) {
+        guard let presetIdx = activePresetIndex,
+              presets[presetIdx].groups.count > 1,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else {
+            showToast("至少需要保留一个分组")
+            return
+        }
+        let deletedName = presets[presetIdx].groups[gIdx].name
+        presets[presetIdx].groups.remove(at: gIdx)
+        presets[presetIdx].updatedAt = Date()
+        save()
+        showToast("已删除分组「\(deletedName)」")
+    }
+
+    func moveGroup(groupID: UUID, direction: Int) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        let target = gIdx + direction
+        guard target >= 0 && target < presets[presetIdx].groups.count else { return }
+        presets[presetIdx].groups.swapAt(gIdx, target)
+        presets[presetIdx].updatedAt = Date()
+        save()
+    }
+
+    private static func chineseGroupTitle(for index: Int) -> String {
+        let digits = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]
+        if index >= 1 && index <= 10 {
+            return "第\(digits[index])组"
+        }
+        return "第 \(index) 组"
+    }
+
+    // MARK: - Options Management (Per Group)
+
+    func addOption(named rawName: String, to groupID: UUID) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        presets[presetIdx].groups[gIdx].options.append(RandomOption(name: trimmed))
+        presets[presetIdx].groups[gIdx].pickCount = presets[presetIdx].groups[gIdx].clampedPickCount
+        presets[presetIdx].updatedAt = Date()
+        save()
+    }
+
+    func addOptionsBatch(from rawText: String, to groupID: UUID) -> Int {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return 0 }
         let separators = CharacterSet(charactersIn: "\n\r,，、;；")
         let names = rawText
             .components(separatedBy: separators)
@@ -280,123 +358,115 @@ final class PresetStore: ObservableObject {
             .filter { !$0.isEmpty }
         guard !names.isEmpty else { return 0 }
 
-        presets[idx].options.append(contentsOf: names.map { RandomOption(name: $0) })
-        presets[idx].pickCount = presets[idx].clampedPickCount
-        presets[idx].updatedAt = Date()
+        presets[presetIdx].groups[gIdx].options.append(contentsOf: names.map { RandomOption(name: $0) })
+        presets[presetIdx].groups[gIdx].pickCount = presets[presetIdx].groups[gIdx].clampedPickCount
+        presets[presetIdx].updatedAt = Date()
         save()
-        showToast("已添加 \(names.count) 个可选项")
+        showToast("已向「\(presets[presetIdx].groups[gIdx].name)」添加 \(names.count) 项")
         return names.count
     }
 
-    func renameOption(id: UUID, newName: String) {
+    func renameOption(id optionID: UUID, in groupID: UUID, newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let presetIdx = activePresetIndex,
-              let optIdx = presets[presetIdx].options.firstIndex(where: { $0.id == id }) else {
+              let gIdx = groupIndex(for: groupID, in: presetIdx),
+              let optIdx = presets[presetIdx].groups[gIdx].options.firstIndex(where: { $0.id == optionID }) else {
             return
         }
-        presets[presetIdx].options[optIdx].name = trimmed
+        presets[presetIdx].groups[gIdx].options[optIdx].name = trimmed
         presets[presetIdx].updatedAt = Date()
         save()
     }
 
-    func deleteOption(id: UUID) {
-        guard let presetIdx = activePresetIndex else { return }
-        presets[presetIdx].options.removeAll(where: { $0.id == id })
-        presets[presetIdx].pickCount = presets[presetIdx].clampedPickCount
-        presets[presetIdx].updatedAt = Date()
-        save()
-    }
-
-    func moveOption(id: UUID, direction: Int) {
+    func deleteOption(id optionID: UUID, in groupID: UUID) {
         guard let presetIdx = activePresetIndex,
-              let idx = presets[presetIdx].options.firstIndex(where: { $0.id == id }) else { return }
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        presets[presetIdx].groups[gIdx].options.removeAll(where: { $0.id == optionID })
+        presets[presetIdx].groups[gIdx].pickCount = presets[presetIdx].groups[gIdx].clampedPickCount
+        presets[presetIdx].updatedAt = Date()
+        save()
+    }
+
+    func moveOption(id optionID: UUID, in groupID: UUID, direction: Int) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx),
+              let idx = presets[presetIdx].groups[gIdx].options.firstIndex(where: { $0.id == optionID }) else { return }
         let target = idx + direction
-        guard target >= 0 && target < presets[presetIdx].options.count else { return }
-        presets[presetIdx].options.swapAt(idx, target)
+        guard target >= 0 && target < presets[presetIdx].groups[gIdx].options.count else { return }
+        presets[presetIdx].groups[gIdx].options.swapAt(idx, target)
         presets[presetIdx].updatedAt = Date()
         save()
     }
 
-    func clearAllOptions() {
-        guard let presetIdx = activePresetIndex else { return }
-        presets[presetIdx].options.removeAll()
-        presets[presetIdx].pickCount = 1
+    func clearAllOptions(in groupID: UUID) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        let groupName = presets[presetIdx].groups[gIdx].name
+        presets[presetIdx].groups[gIdx].options.removeAll()
+        presets[presetIdx].groups[gIdx].pickCount = 1
         presets[presetIdx].updatedAt = Date()
         save()
-        showToast("已清空当前方案的可选项")
+        showToast("已清空「\(groupName)」的可选项")
     }
 
-    // MARK: - Draw Settings
+    // MARK: - Per-Group Draw Settings
 
-    func setPickCount(_ count: Int) {
-        guard let idx = activePresetIndex else { return }
-        let maxCount = presets[idx].effectiveMaxPickCount
+    func setPickCount(_ count: Int, in groupID: UUID) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        let maxCount = presets[presetIdx].groups[gIdx].effectiveMaxPickCount
         let clamped = min(max(1, count), maxCount)
-        if presets[idx].pickCount != clamped {
-            presets[idx].pickCount = clamped
-            presets[idx].updatedAt = Date()
+        if presets[presetIdx].groups[gIdx].pickCount != clamped {
+            presets[presetIdx].groups[gIdx].pickCount = clamped
+            presets[presetIdx].updatedAt = Date()
             save()
         }
     }
 
-    func incrementPickCount() {
-        setPickCount(activePreset.clampedPickCount + 1)
+    func incrementPickCount(in groupID: UUID) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        setPickCount(presets[presetIdx].groups[gIdx].clampedPickCount + 1, in: groupID)
     }
 
-    func decrementPickCount() {
-        setPickCount(activePreset.clampedPickCount - 1)
+    func decrementPickCount(in groupID: UUID) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        setPickCount(presets[presetIdx].groups[gIdx].clampedPickCount - 1, in: groupID)
     }
 
-    func setAllowDuplicates(_ allow: Bool) {
-        guard let idx = activePresetIndex else { return }
-        presets[idx].allowDuplicates = allow
-        presets[idx].pickCount = presets[idx].clampedPickCount
-        presets[idx].updatedAt = Date()
+    func setAllowDuplicates(_ allow: Bool, in groupID: UUID) {
+        guard let presetIdx = activePresetIndex,
+              let gIdx = groupIndex(for: groupID, in: presetIdx) else { return }
+        presets[presetIdx].groups[gIdx].allowDuplicates = allow
+        presets[presetIdx].groups[gIdx].pickCount = presets[presetIdx].groups[gIdx].clampedPickCount
+        presets[presetIdx].updatedAt = Date()
         save()
     }
 
-    // MARK: - Random Draw Engine
+    // MARK: - Grouped Random Draw Engine
 
     func performDraw() {
         guard let idx = activePresetIndex else { return }
         let preset = presets[idx]
-        guard preset.canDraw else {
-            showToast("请先添加至少一个可选项")
+        let drawable = preset.drawableGroups
+        guard !drawable.isEmpty else {
+            showToast("请先为至少一个分组添加可选项")
             return
         }
 
-        let count = preset.clampedPickCount
-        let allowDup = preset.allowDuplicates
-        let pool = preset.options
-
         var rng = SystemRandomNumberGenerator()
-        let selectedOptions: [RandomOption]
-        if allowDup {
-            var drawn: [RandomOption] = []
-            drawn.reserveCapacity(count)
-            for _ in 0..<count {
-                if let pick = pool.randomElement(using: &rng) {
-                    drawn.append(pick)
-                }
-            }
-            selectedOptions = drawn
-        } else {
-            selectedOptions = Array(pool.shuffled(using: &rng).prefix(count))
-        }
-
-        let entries = selectedOptions.enumerated().map { offset, option in
-            DrawnEntry(optionID: option.id, name: option.name, order: offset + 1)
+        let finalGroupResults: [GroupDrawResult] = drawable.map { group in
+            Self.drawGroup(group, using: &rng)
         }
 
         let finalResult = DrawResult(
-            items: entries,
-            timestamp: Date(),
-            requestedCount: count,
-            allowDuplicates: allowDup
+            groupResults: finalGroupResults,
+            timestamp: Date()
         )
 
-        // Persist immediately so even an abrupt force-quit preserves the latest draw state.
+        // Persist immediately so force-closing preserves the latest draw state.
         presets[idx].lastResult = finalResult
         presets[idx].history.insert(finalResult, at: 0)
         if presets[idx].history.count > Self.maxHistoryCount {
@@ -417,14 +487,11 @@ final class PresetStore: ObservableObject {
             for frame in 0..<frames {
                 if Task.isCancelled { return }
                 var previewRng = SystemRandomNumberGenerator()
-                let preview: [String]
-                if allowDup {
-                    preview = (0..<count).compactMap { _ in pool.randomElement(using: &previewRng)?.name }
-                } else {
-                    preview = Array(pool.shuffled(using: &previewRng).prefix(count)).map(\.name)
+                let previewGroups = drawable.map { group in
+                    Self.drawGroup(group, using: &previewRng)
                 }
                 withAnimation(.easeOut(duration: 0.08)) {
-                    self.rollingPreviewNames = preview
+                    self.rollingPreviewGroups = previewGroups
                 }
                 if frame == 0 || frame == 3 {
                     Haptics.light()
@@ -435,14 +502,43 @@ final class PresetStore: ObservableObject {
             if self.activePresetID == targetPresetID {
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                     self.isRolling = false
-                    self.rollingPreviewNames = []
+                    self.rollingPreviewGroups = []
                 }
                 Haptics.success()
             } else {
                 self.isRolling = false
-                self.rollingPreviewNames = []
+                self.rollingPreviewGroups = []
             }
         }
+    }
+
+    private static func drawGroup(_ group: OptionGroup, using rng: inout SystemRandomNumberGenerator) -> GroupDrawResult {
+        let count = group.clampedPickCount
+        let pool = group.options
+        let selected: [RandomOption]
+        if group.allowDuplicates {
+            var picks: [RandomOption] = []
+            picks.reserveCapacity(count)
+            for _ in 0..<count {
+                if let pick = pool.randomElement(using: &rng) {
+                    picks.append(pick)
+                }
+            }
+            selected = picks
+        } else {
+            selected = Array(pool.shuffled(using: &rng).prefix(count))
+        }
+
+        let entries = selected.enumerated().map { offset, option in
+            DrawnEntry(optionID: option.id, name: option.name, order: offset + 1)
+        }
+        return GroupDrawResult(
+            groupID: group.id,
+            groupName: group.name,
+            items: entries,
+            requestedCount: count,
+            allowDuplicates: group.allowDuplicates
+        )
     }
 
     func clearCurrentResult() {
@@ -465,7 +561,7 @@ final class PresetStore: ObservableObject {
         rollingTask?.cancel()
         rollingTask = nil
         isRolling = false
-        rollingPreviewNames = []
+        rollingPreviewGroups = []
     }
 
     // MARK: - Toast
@@ -491,13 +587,18 @@ final class PresetStore: ObservableObject {
             name: "默认随机",
             icon: "sparkles",
             theme: .azure,
-            options: [
-                RandomOption(name: "选项 A"),
-                RandomOption(name: "选项 B"),
-                RandomOption(name: "选项 C")
-            ],
-            pickCount: 1,
-            allowDuplicates: false
+            groups: [
+                OptionGroup(
+                    name: "默认分组",
+                    options: [
+                        RandomOption(name: "选项 A"),
+                        RandomOption(name: "选项 B"),
+                        RandomOption(name: "选项 C")
+                    ],
+                    pickCount: 1,
+                    allowDuplicates: false
+                )
+            ]
         )
     }
 
@@ -507,45 +608,69 @@ final class PresetStore: ObservableObject {
                 name: "今天吃什么",
                 icon: "fork.knife",
                 theme: .amber,
-                options: [
-                    RandomOption(name: "日式拉面"),
-                    RandomOption(name: "麻辣香锅"),
-                    RandomOption(name: "轻食沙拉"),
-                    RandomOption(name: "炭火烤肉"),
-                    RandomOption(name: "家常小炒"),
-                    RandomOption(name: "手工意面")
-                ],
-                pickCount: 1,
-                allowDuplicates: false
+                groups: [
+                    OptionGroup(
+                        name: "默认分组",
+                        options: [
+                            RandomOption(name: "日式拉面"),
+                            RandomOption(name: "麻辣香锅"),
+                            RandomOption(name: "轻食沙拉"),
+                            RandomOption(name: "炭火烤肉"),
+                            RandomOption(name: "家常小炒"),
+                            RandomOption(name: "手工意面")
+                        ],
+                        pickCount: 1,
+                        allowDuplicates: false
+                    )
+                ]
             ),
             RandomPreset(
-                name: "周末计划",
-                icon: "sparkles",
+                name: "分组搭配",
+                icon: "wand.and.stars",
                 theme: .azure,
-                options: [
-                    RandomOption(name: "看场电影"),
-                    RandomOption(name: "城市漫步"),
-                    RandomOption(name: "咖啡馆阅读"),
-                    RandomOption(name: "运动健身"),
-                    RandomOption(name: "宅家打游戏")
-                ],
-                pickCount: 2,
-                allowDuplicates: false
+                groups: [
+                    OptionGroup(
+                        name: "第一组",
+                        options: [
+                            RandomOption(name: "选项 A"),
+                            RandomOption(name: "选项 B"),
+                            RandomOption(name: "选项 C")
+                        ],
+                        pickCount: 3,
+                        allowDuplicates: false
+                    ),
+                    OptionGroup(
+                        name: "第二组",
+                        options: [
+                            RandomOption(name: "选项 1"),
+                            RandomOption(name: "选项 2"),
+                            RandomOption(name: "选项 3"),
+                            RandomOption(name: "选项 4")
+                        ],
+                        pickCount: 1,
+                        allowDuplicates: false
+                    )
+                ]
             ),
             RandomPreset(
                 name: "幸运抽签",
                 icon: "dice.fill",
                 theme: .aurora,
-                options: [
-                    RandomOption(name: "1 号"),
-                    RandomOption(name: "2 号"),
-                    RandomOption(name: "3 号"),
-                    RandomOption(name: "4 号"),
-                    RandomOption(name: "5 号"),
-                    RandomOption(name: "6 号")
-                ],
-                pickCount: 1,
-                allowDuplicates: true
+                groups: [
+                    OptionGroup(
+                        name: "默认分组",
+                        options: [
+                            RandomOption(name: "1 号"),
+                            RandomOption(name: "2 号"),
+                            RandomOption(name: "3 号"),
+                            RandomOption(name: "4 号"),
+                            RandomOption(name: "5 号"),
+                            RandomOption(name: "6 号")
+                        ],
+                        pickCount: 1,
+                        allowDuplicates: true
+                    )
+                ]
             )
         ]
     }

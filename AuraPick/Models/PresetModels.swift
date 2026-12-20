@@ -98,95 +98,25 @@ struct RandomOption: Identifiable, Codable, Hashable {
     }
 }
 
-struct DrawnEntry: Identifiable, Codable, Hashable {
-    var id: UUID
-    var optionID: UUID?
-    var name: String
-    var order: Int
-
-    init(id: UUID = UUID(), optionID: UUID? = nil, name: String, order: Int) {
-        self.id = id
-        self.optionID = optionID
-        self.name = name
-        self.order = order
-    }
-}
-
-struct DrawResult: Identifiable, Codable, Hashable {
-    var id: UUID
-    var items: [DrawnEntry]
-    var timestamp: Date
-    var requestedCount: Int
-    var allowDuplicates: Bool
-
-    init(
-        id: UUID = UUID(),
-        items: [DrawnEntry],
-        timestamp: Date = Date(),
-        requestedCount: Int,
-        allowDuplicates: Bool
-    ) {
-        self.id = id
-        self.items = items
-        self.timestamp = timestamp
-        self.requestedCount = requestedCount
-        self.allowDuplicates = allowDuplicates
-    }
-
-    var formattedSummary: String {
-        items.map(\.name).joined(separator: "、")
-    }
-
-    var duplicateSummary: [(name: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        var order: [String] = []
-        for entry in items {
-            if counts[entry.name] == nil {
-                order.append(entry.name)
-            }
-            counts[entry.name, default: 0] += 1
-        }
-        return order.map { ($0, counts[$0] ?? 1) }
-    }
-}
-
-struct RandomPreset: Identifiable, Codable, Hashable {
+struct OptionGroup: Identifiable, Codable, Hashable {
     var id: UUID
     var name: String
-    var icon: String
-    var theme: SchemeTheme
     var options: [RandomOption]
     var pickCount: Int
     var allowDuplicates: Bool
-    var lastResult: DrawResult?
-    var history: [DrawResult]
-    var createdAt: Date
-    var updatedAt: Date
 
     init(
         id: UUID = UUID(),
-        name: String,
-        icon: String = "sparkles",
-        theme: SchemeTheme = .azure,
+        name: String = "默认分组",
         options: [RandomOption] = [],
         pickCount: Int = 1,
-        allowDuplicates: Bool = false,
-        lastResult: DrawResult? = nil,
-        history: [DrawResult] = [],
-        createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        allowDuplicates: Bool = false
     ) {
         self.id = id
         self.name = name
-        self.icon = icon
-        self.theme = theme
         self.options = options
         self.pickCount = max(1, pickCount)
         self.allowDuplicates = allowDuplicates
-        self.lastResult = lastResult
-        self.history = history
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
     }
 
     var effectiveMaxPickCount: Int {
@@ -205,9 +135,265 @@ struct RandomPreset: Identifiable, Codable, Hashable {
     }
 
     var ruleDescription: String {
-        let countText = "抽 \(clampedPickCount) 项"
-        let modeText = allowDuplicates ? "可重复" : "不重复"
-        return "\(countText) · \(modeText)"
+        "抽 \(clampedPickCount) 项 · \(allowDuplicates ? "可重复" : "不重复")"
+    }
+}
+
+struct DrawnEntry: Identifiable, Codable, Hashable {
+    var id: UUID
+    var optionID: UUID?
+    var name: String
+    var order: Int
+
+    init(id: UUID = UUID(), optionID: UUID? = nil, name: String, order: Int) {
+        self.id = id
+        self.optionID = optionID
+        self.name = name
+        self.order = order
+    }
+}
+
+struct GroupDrawResult: Identifiable, Codable, Hashable {
+    var id: UUID
+    var groupID: UUID
+    var groupName: String
+    var items: [DrawnEntry]
+    var requestedCount: Int
+    var allowDuplicates: Bool
+
+    init(
+        id: UUID = UUID(),
+        groupID: UUID = UUID(),
+        groupName: String,
+        items: [DrawnEntry],
+        requestedCount: Int,
+        allowDuplicates: Bool
+    ) {
+        self.id = id
+        self.groupID = groupID
+        self.groupName = groupName
+        self.items = items
+        self.requestedCount = requestedCount
+        self.allowDuplicates = allowDuplicates
+    }
+
+    var duplicateSummary: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for entry in items {
+            if counts[entry.name] == nil {
+                order.append(entry.name)
+            }
+            counts[entry.name, default: 0] += 1
+        }
+        return order.map { ($0, counts[$0] ?? 1) }
+    }
+}
+
+struct DrawResult: Identifiable, Codable, Hashable {
+    var id: UUID
+    var groupResults: [GroupDrawResult]
+    var timestamp: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case groupResults
+        case timestamp
+        // Legacy v1 fields
+        case items
+        case requestedCount
+        case allowDuplicates
+    }
+
+    init(
+        id: UUID = UUID(),
+        groupResults: [GroupDrawResult],
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.groupResults = groupResults
+        self.timestamp = timestamp
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.timestamp = try container.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
+
+        if let decodedGroups = try container.decodeIfPresent([GroupDrawResult].self, forKey: .groupResults) {
+            self.groupResults = decodedGroups
+        } else {
+            let legacyItems = try container.decodeIfPresent([DrawnEntry].self, forKey: .items) ?? []
+            let legacyCount = try container.decodeIfPresent(Int.self, forKey: .requestedCount) ?? legacyItems.count
+            let legacyDup = try container.decodeIfPresent(Bool.self, forKey: .allowDuplicates) ?? false
+            self.groupResults = [
+                GroupDrawResult(
+                    groupName: "默认分组",
+                    items: legacyItems,
+                    requestedCount: legacyCount,
+                    allowDuplicates: legacyDup
+                )
+            ]
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(groupResults, forKey: .groupResults)
+        try container.encode(timestamp, forKey: .timestamp)
+    }
+
+    var allItems: [DrawnEntry] {
+        groupResults.flatMap(\.items)
+    }
+
+    var totalCount: Int {
+        allItems.count
+    }
+
+    var isMultiGroup: Bool {
+        groupResults.count > 1
+    }
+
+    var formattedSummary: String {
+        if groupResults.count <= 1 {
+            return groupResults.first?.items.map(\.name).joined(separator: "、") ?? ""
+        }
+        return groupResults
+            .map { "\($0.groupName)：\($0.items.map(\.name).joined(separator: "、"))" }
+            .joined(separator: "\n")
+    }
+
+    var compactSummary: String {
+        if groupResults.count <= 1 {
+            return formattedSummary
+        }
+        return groupResults
+            .map { "\($0.groupName)：\($0.items.map(\.name).joined(separator: "、"))" }
+            .joined(separator: " ｜ ")
+    }
+}
+
+struct RandomPreset: Identifiable, Codable, Hashable {
+    var id: UUID
+    var name: String
+    var icon: String
+    var theme: SchemeTheme
+    var groups: [OptionGroup]
+    var lastResult: DrawResult?
+    var history: [DrawResult]
+    var createdAt: Date
+    var updatedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case icon
+        case theme
+        case groups
+        case lastResult
+        case history
+        case createdAt
+        case updatedAt
+        // Legacy v1 fields
+        case options
+        case pickCount
+        case allowDuplicates
+    }
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        icon: String = "sparkles",
+        theme: SchemeTheme = .azure,
+        groups: [OptionGroup] = [OptionGroup(name: "默认分组")],
+        lastResult: DrawResult? = nil,
+        history: [DrawResult] = [],
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.theme = theme
+        self.groups = groups.isEmpty ? [OptionGroup(name: "默认分组")] : groups
+        self.lastResult = lastResult
+        self.history = history
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try container.decode(String.self, forKey: .name)
+        self.icon = try container.decodeIfPresent(String.self, forKey: .icon) ?? "sparkles"
+        self.theme = try container.decodeIfPresent(SchemeTheme.self, forKey: .theme) ?? .azure
+        self.lastResult = try container.decodeIfPresent(DrawResult.self, forKey: .lastResult)
+        self.history = try container.decodeIfPresent([DrawResult].self, forKey: .history) ?? []
+        self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+
+        if let decodedGroups = try container.decodeIfPresent([OptionGroup].self, forKey: .groups), !decodedGroups.isEmpty {
+            self.groups = decodedGroups
+        } else {
+            let legacyOptions = try container.decodeIfPresent([RandomOption].self, forKey: .options) ?? []
+            let legacyCount = try container.decodeIfPresent(Int.self, forKey: .pickCount) ?? 1
+            let legacyDup = try container.decodeIfPresent(Bool.self, forKey: .allowDuplicates) ?? false
+            self.groups = [
+                OptionGroup(
+                    name: "默认分组",
+                    options: legacyOptions,
+                    pickCount: legacyCount,
+                    allowDuplicates: legacyDup
+                )
+            ]
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(icon, forKey: .icon)
+        try container.encode(theme, forKey: .theme)
+        try container.encode(groups, forKey: .groups)
+        try container.encodeIfPresent(lastResult, forKey: .lastResult)
+        try container.encode(history, forKey: .history)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+    }
+
+    var isMultiGroup: Bool {
+        groups.count > 1
+    }
+
+    var totalOptionsCount: Int {
+        groups.reduce(0) { $0 + $1.options.count }
+    }
+
+    var drawableGroups: [OptionGroup] {
+        groups.filter(\.canDraw)
+    }
+
+    var canDraw: Bool {
+        !drawableGroups.isEmpty
+    }
+
+    var totalPickCount: Int {
+        drawableGroups.reduce(0) { $0 + $1.clampedPickCount }
+    }
+
+    var ruleDescription: String {
+        if groups.count == 1, let only = groups.first {
+            return only.ruleDescription
+        }
+        let activeCount = drawableGroups.count
+        if activeCount == 0 {
+            return "\(groups.count) 个分组"
+        }
+        return "\(activeCount) 组 · 共抽 \(totalPickCount) 项"
     }
 }
 
@@ -219,7 +405,7 @@ struct PersistedAppState: Codable {
     var appearance: AppAppearance
 
     init(
-        schemaVersion: Int = 1,
+        schemaVersion: Int = 2,
         presets: [RandomPreset],
         defaultPresetID: UUID? = nil,
         lastActivePresetID: UUID? = nil,
@@ -235,21 +421,68 @@ struct PersistedAppState: Codable {
 
 enum PresetIconCatalog {
     static let allIcons: [String] = [
+        // 灵感与随机
         "sparkles",
-        "fork.knife",
+        "wand.and.stars",
         "dice.fill",
         "star.fill",
-        "wand.and.stars",
+        "crown.fill",
+        "bolt.fill",
         "flame.fill",
         "heart.fill",
-        "bolt.fill",
+        // 饮食与生活
+        "fork.knife",
         "cup.and.saucer.fill",
+        "wineglass.fill",
+        "birthday.cake.fill",
+        "carrot.fill",
+        "takeoutbag.and.cup.and.straw.fill",
+        "house.fill",
+        "bag.fill",
+        // 娱乐与创意
         "film.fill",
+        "tv.fill",
         "music.note",
+        "headphones",
         "gamecontroller.fill",
-        "airplane",
-        "figure.run",
+        "puzzlepiece.fill",
+        "theatermasks.fill",
+        "camera.fill",
+        // 事务与学习
+        "gift.fill",
+        "cart.fill",
+        "creditcard.fill",
+        "alarm.fill",
+        "calendar",
+        "checklist",
         "book.fill",
-        "gift.fill"
+        "graduationcap.fill",
+        // 效率与工具
+        "pencil.and.outline",
+        "laptopcomputer",
+        "briefcase.fill",
+        "lightbulb.fill",
+        "folder.fill",
+        "doc.text.fill",
+        "tag.fill",
+        "flag.fill",
+        // 出行与运动
+        "airplane",
+        "car.fill",
+        "bicycle",
+        "figure.run",
+        "dumbbell.fill",
+        "sportscourt.fill",
+        "map.fill",
+        "globe.asia.australia.fill",
+        // 自然与心情
+        "sun.max.fill",
+        "moon.stars.fill",
+        "cloud.rain.fill",
+        "leaf.fill",
+        "pawprint.fill",
+        "face.smiling.fill",
+        "hand.thumbsup.fill",
+        "bell.fill"
     ]
 }

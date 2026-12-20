@@ -1,8 +1,15 @@
 import SwiftUI
 
 struct BatchAddOptionsSheet: View {
+    struct Target: Identifiable {
+        let id: UUID
+        let groupName: String
+    }
+
     @EnvironmentObject private var store: PresetStore
     @Environment(\.dismiss) private var dismiss
+
+    let target: Target
 
     @State private var rawText: String = ""
     @FocusState private var isEditorFocused: Bool
@@ -23,9 +30,10 @@ struct BatchAddOptionsSheet: View {
                 VStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label("批量输入可选项", systemImage: "text.badge.plus")
+                            Label("添加到「\(target.groupName)」", systemImage: "text.badge.plus")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Spacer()
                             Text("已识别 \(previewItems.count) 项")
                                 .font(.caption.weight(.semibold))
@@ -89,7 +97,7 @@ struct BatchAddOptionsSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加 \(previewItems.count > 0 ? "(\(previewItems.count))" : "")") {
-                        let added = store.addOptionsBatch(from: rawText)
+                        let added = store.addOptionsBatch(from: rawText, to: target.id)
                         if added > 0 {
                             Haptics.success()
                             dismiss()
