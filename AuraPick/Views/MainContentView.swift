@@ -705,7 +705,7 @@ struct MainContentView: View {
                     Button {
                         Haptics.light()
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
-                            store.addGroup()
+                            _ = store.addGroup()
                         }
                     } label: {
                         Label("新增分组", systemImage: "plus")
@@ -732,7 +732,7 @@ struct MainContentView: View {
                     },
                     onRequestAddGroup: {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
-                            store.addGroup()
+                            _ = store.addGroup()
                         }
                     }
                 )
@@ -742,7 +742,7 @@ struct MainContentView: View {
                 Button {
                     Haptics.light()
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
-                        store.addGroup()
+                        _ = store.addGroup()
                     }
                 } label: {
                     HStack(spacing: 7) {
