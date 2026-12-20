@@ -1,0 +1,130 @@
+name: Build iOS IPA & Publish Release
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Custom marketing version (leave empty for 1.0.<run_number>)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build AuraPick.ipa (arm64)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Show Build Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Compute Version & Generate Xcode Project
+        run: |
+          CUSTOM_VER="${{ github.event.inputs.version }}"
+          if [ -n "$CUSTOM_VER" ]; then
+            VER="$CUSTOM_VER"
+          else
+            VER="1.0.${{ github.run_number }}"
+          fi
+          BUILD_NUM="${{ github.run_number }}"
+          echo "APP_VERSION=${VER}" >> "$GITHUB_ENV"
+          echo "APP_BUILD=${BUILD_NUM}" >> "$GITHUB_ENV"
+          echo "Building AuraPick version ${VER} (build ${BUILD_NUM})"
+
+          sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"${VER}\"/" project.yml
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"${BUILD_NUM}\"/" project.yml
+          xcodegen generate
+
+      - name: Build Unsigned iOS App (arm64)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          if ! xcodebuild build \
+            -project AuraPick.xcodeproj \
+            -scheme AuraPick \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="${APP_VERSION}" \
+            CURRENT_PROJECT_VERSION="${APP_BUILD}" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee build/xcodebuild.log; then
+            echo "=== COMPILER ERRORS ==="
+            grep -E "error:|fatal error:|Undefined symbols|ld: " build/xcodebuild.log | head -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+
+      - name: Verify Embedded Version & Package IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/AuraPick.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::AuraPick.app not found at $APP_PATH"
+            find build/DerivedData -maxdepth 5
+            exit 1
+          fi
+
+          PLIST="${APP_PATH}/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_BUILD}" "$PLIST"
+
+          echo "=== Embedded IPA Info.plist Version ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST"
+
+          IPA_NAME="AuraPick-v${APP_VERSION}.ipa"
+          echo "IPA_NAME=${IPA_NAME}" >> "$GITHUB_ENV"
+
+          rm -rf build/Payload "${IPA_NAME}"
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry "../${IPA_NAME}" Payload
+          cd ..
+          ls -lh "${IPA_NAME}"
+
+      - name: Publish IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${APP_VERSION}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="AuraPick iOS 无签名安装包（arm64）\n\n- 版本号：\`${APP_VERSION}\` (Build \`${APP_BUILD}\`)\n- 提交：\`${SHORT_SHA}\`\n- 适配：iOS 16.0+ / iOS 26–27 Liquid Glass，完美适配 iPhone 14 Plus 刘海屏及全系 iPhone"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${IPA_NAME}" --clobber
+          else
+            gh release create "$TAG" "${IPA_NAME}" \
+              --title "AuraPick ${TAG}" \
+              --notes "$(printf '%b' "$NOTES")" \
+              --latest
+          fi
+
+      - name: Upload IPA Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraPick-v${{ env.APP_VERSION }}-ipa
+          path: ${{ env.IPA_NAME }}
+          retention-days: 30
