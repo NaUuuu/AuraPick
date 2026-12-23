@@ -1,15 +1,21 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct MainContentView: View {
     @EnvironmentObject private var store: PresetStore
     @Environment(\.colorScheme) private var colorScheme
+
+    private static let scrollTopAnchorID = "main-scroll-top-anchor"
 
     @State private var showSchemeManager: Bool = false
     @State private var showQuickCreateScheme: Bool = false
     @State private var batchAddTarget: BatchAddOptionsSheet.Target?
     @State private var showHistory: Bool = false
     @State private var editingActiveScheme: RandomPreset?
+    @State private var scrollToTopToken: UUID = UUID()
+    @State private var isReorderingSchemes: Bool = false
+    @State private var draggingPresetID: UUID?
 
     private var preset: RandomPreset {
         store.activePreset
@@ -37,31 +43,51 @@ struct MainContentView: View {
         ZStack(alignment: .top) {
             AmbientAuroraBackground(theme: theme)
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    topHeaderBar
+            ScrollViewReader { verticalProxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        Color.clear
+                            .frame(height: 0.5)
+                            .id(Self.scrollTopAnchorID)
 
-                    schemeQuickSwitcher
+                        VStack(spacing: 16) {
+                            topHeaderBar
 
-                    resultStageCard
+                            schemeQuickSwitcher
 
-                    if !preset.isMultiGroup, let onlyGroup = preset.groups.first {
-                        singleGroupRulesCard(for: onlyGroup)
+                            resultStageCard
+
+                            if !preset.isMultiGroup, let onlyGroup = preset.groups.first {
+                                singleGroupRulesCard(for: onlyGroup)
+                            }
+
+                            groupsWorkspaceSection
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, 26)
                     }
-
-                    groupsWorkspaceSection
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 26)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: scrollToTopToken) { _ in
+                    withAnimation(.spring(response: 0.46, dampingFraction: 0.88)) {
+                        verticalProxy.scrollTo(Self.scrollTopAnchorID, anchor: .top)
+                    }
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
 
             if let toast = store.toastMessage {
                 toastPill(toast)
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(20)
+            }
+        }
+        .onChange(of: store.presets.count) { count in
+            if count <= 1 && isReorderingSchemes {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+                    isReorderingSchemes = false
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -182,88 +208,271 @@ struct MainContentView: View {
     // MARK: - Horizontal Quick Scheme Switcher
 
     private var schemeQuickSwitcher: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 9) {
-                    ForEach(store.presets) { item in
-                        let isSelected = item.id == store.activePresetID
-                        let isDefault = store.isDefault(item)
+        VStack(spacing: 8) {
+            if isReorderingSchemes && store.presets.count > 1 {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(theme.primary)
 
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
-                                store.selectPreset(item.id)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: item.icon)
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(item.name)
-                                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium, design: .rounded))
-                                    .lineLimit(1)
-                                if isDefault {
-                                    Image(systemName: "star.fill")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(isSelected ? Color.yellow : Color.orange)
-                                }
-                            }
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(item.theme.gradient)
-                                        .shadow(color: item.theme.primary.opacity(0.32), radius: 8, y: 3)
-                                }
-                            }
-                            .modifier(ConditionalGlassChipModifier(applyGlass: !isSelected))
-                        }
-                        .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
-                        .contextMenu {
-                            Button {
-                                editingActiveScheme = item
-                            } label: {
-                                Label("编辑方案名称", systemImage: "pencil")
-                            }
-                            Button {
-                                store.toggleDefaultPreset(id: item.id)
-                            } label: {
-                                Label(isDefault ? "取消默认启动" : "设为默认启动", systemImage: isDefault ? "star.slash" : "star.fill")
-                            }
-                            Button {
-                                store.duplicatePreset(id: item.id)
-                            } label: {
-                                Label("复制方案", systemImage: "plus.square.on.square")
-                            }
-                        }
-                        .id(item.id)
-                    }
+                    Text("拖动胶囊或点左右箭头调整方案顺序")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
 
                     Button {
-                        Haptics.light()
-                        showQuickCreateScheme = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .bold))
-                            Text("新方案")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        Haptics.selection()
+                        draggingPresetID = nil
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                            isReorderingSchemes = false
                         }
-                        .foregroundStyle(theme.primary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 9)
-                        .liquidGlassCapsule(tint: theme.primary.opacity(0.08))
+                    } label: {
+                        Text("完成")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(theme.gradient, in: Capsule())
                     }
-                    .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
+                    .buttonStyle(TactileScaleButtonStyle(scale: 0.94))
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 2)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .liquidGlassCapsule(tint: theme.primary.opacity(0.08), interactive: false)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .onChange(of: store.activePresetID) { targetID in
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    proxy.scrollTo(targetID, anchor: .center)
+
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 9) {
+                        ForEach(Array(store.presets.enumerated()), id: \.element.id) { index, item in
+                            schemeSwitcherChip(for: item, at: index, scrollProxy: proxy)
+                                .id(item.id)
+                        }
+
+                        if !isReorderingSchemes {
+                            Button {
+                                Haptics.light()
+                                showQuickCreateScheme = true
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 12, weight: .bold))
+                                    Text("新方案")
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                }
+                                .foregroundStyle(theme.primary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 9)
+                                .liquidGlassCapsule(tint: theme.primary.opacity(0.08))
+                            }
+                            .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
+
+                            if store.presets.count > 1 {
+                                Button {
+                                    Haptics.selection()
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                                        isReorderingSchemes = true
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.left.arrow.right")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text("排序")
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    }
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .liquidGlassCapsule()
+                                }
+                                .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
+                                .accessibilityLabel("调整方案顺序")
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
                 }
+                .onChange(of: store.activePresetID) { targetID in
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        proxy.scrollTo(targetID, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func schemeSwitcherChip(
+        for item: RandomPreset,
+        at index: Int,
+        scrollProxy: ScrollViewProxy
+    ) -> some View {
+        let isSelected = item.id == store.activePresetID
+        let isDefault = store.isDefault(item)
+        let canMoveLeft = index > 0
+        let canMoveRight = index < store.presets.count - 1
+
+        HStack(spacing: isReorderingSchemes ? 4 : 6) {
+            if isReorderingSchemes {
+                Button {
+                    Haptics.selection()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        store.movePreset(id: item.id, direction: -1)
+                        scrollProxy.scrollTo(item.id, anchor: .center)
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(
+                            isSelected
+                                ? Color.white.opacity(canMoveLeft ? 0.95 : 0.32)
+                                : Color.primary.opacity(canMoveLeft ? 0.8 : 0.25)
+                        )
+                        .frame(width: 24, height: 24)
+                        .background(
+                            (isSelected ? Color.white.opacity(0.18) : Color.primary.opacity(0.06)),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(TactileScaleButtonStyle(scale: 0.9))
+                .disabled(!canMoveLeft)
+                .accessibilityLabel("向左移动方案")
+            }
+
+            Button {
+                Haptics.selection()
+                draggingPresetID = nil
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                    store.selectPreset(item.id)
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: item.icon)
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(item.name)
+                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium, design: .rounded))
+                        .lineLimit(1)
+                    if isDefault && !isReorderingSchemes {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(isSelected ? Color.yellow : Color.orange)
+                    }
+                }
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .padding(.horizontal, isReorderingSchemes ? 4 : 0)
+            }
+            .buttonStyle(.plain)
+
+            if isReorderingSchemes {
+                Button {
+                    Haptics.selection()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        store.movePreset(id: item.id, direction: 1)
+                        scrollProxy.scrollTo(item.id, anchor: .center)
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(
+                            isSelected
+                                ? Color.white.opacity(canMoveRight ? 0.95 : 0.32)
+                                : Color.primary.opacity(canMoveRight ? 0.8 : 0.25)
+                        )
+                        .frame(width: 24, height: 24)
+                        .background(
+                            (isSelected ? Color.white.opacity(0.18) : Color.primary.opacity(0.06)),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(TactileScaleButtonStyle(scale: 0.9))
+                .disabled(!canMoveRight)
+                .accessibilityLabel("向右移动方案")
+            }
+        }
+        .padding(.horizontal, isReorderingSchemes ? 7 : 14)
+        .padding(.vertical, isReorderingSchemes ? 6 : 9)
+        .background {
+            if isSelected {
+                Capsule()
+                    .fill(item.theme.gradient)
+                    .shadow(color: item.theme.primary.opacity(0.32), radius: 8, y: 3)
+            }
+        }
+        .modifier(ConditionalGlassChipModifier(applyGlass: !isSelected))
+        .onDrag {
+            draggingPresetID = item.id
+            Haptics.light()
+            return NSItemProvider(object: item.id.uuidString as NSString)
+        }
+        .onDrop(
+            of: [.plainText],
+            delegate: SchemeReorderDropDelegate(
+                targetID: item.id,
+                store: store,
+                draggingID: $draggingPresetID
+            )
+        )
+        .contextMenu {
+            if store.presets.count > 1 {
+                if canMoveLeft {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            store.movePreset(id: item.id, direction: -1)
+                        }
+                    } label: {
+                        Label("向左移动", systemImage: "chevron.left")
+                    }
+                }
+                if canMoveRight {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            store.movePreset(id: item.id, direction: 1)
+                        }
+                    } label: {
+                        Label("向右移动", systemImage: "chevron.right")
+                    }
+                }
+                if canMoveLeft {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                            store.movePresetToFirst(id: item.id)
+                        }
+                    } label: {
+                        Label("移到最前", systemImage: "arrow.left.to.line")
+                    }
+                }
+                Button {
+                    Haptics.selection()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                        isReorderingSchemes.toggle()
+                    }
+                } label: {
+                    Label(isReorderingSchemes ? "完成排序" : "调整方案顺序", systemImage: "arrow.left.arrow.right")
+                }
+                Divider()
+            }
+
+            Button {
+                editingActiveScheme = item
+            } label: {
+                Label("编辑方案名称", systemImage: "pencil")
+            }
+            Button {
+                store.toggleDefaultPreset(id: item.id)
+            } label: {
+                Label(isDefault ? "取消默认启动" : "设为默认启动", systemImage: isDefault ? "star.slash" : "star.fill")
+            }
+            Button {
+                store.duplicatePreset(id: item.id)
+            } label: {
+                Label("复制方案", systemImage: "plus.square.on.square")
             }
         }
     }
@@ -768,6 +977,7 @@ struct MainContentView: View {
             Button {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 Haptics.medium()
+                scrollToTopToken = UUID()
                 store.performDraw()
             } label: {
                 HStack(spacing: 10) {

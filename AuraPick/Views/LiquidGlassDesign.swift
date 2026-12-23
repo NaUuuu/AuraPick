@@ -290,3 +290,27 @@ extension View {
         }
     }
 }
+
+@MainActor
+struct SchemeReorderDropDelegate: DropDelegate {
+    let targetID: UUID
+    let store: PresetStore
+    @Binding var draggingID: UUID?
+
+    func dropEntered(info: DropInfo) {
+        guard let sourceID = draggingID, sourceID != targetID else { return }
+        Haptics.selection()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+            store.movePreset(fromID: sourceID, toID: targetID)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        return true
+    }
+}

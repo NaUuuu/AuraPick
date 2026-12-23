@@ -249,6 +249,33 @@ final class PresetStore: ObservableObject {
         showToast("已删除方案「\(deletedName)」")
     }
 
+    func movePreset(id: UUID, direction: Int) {
+        guard let idx = presets.firstIndex(where: { $0.id == id }) else { return }
+        let target = idx + direction
+        guard target >= 0 && target < presets.count else { return }
+        presets.swapAt(idx, target)
+        save()
+    }
+
+    func movePreset(fromID sourceID: UUID, toID targetID: UUID) {
+        guard sourceID != targetID,
+              let fromIndex = presets.firstIndex(where: { $0.id == sourceID }),
+              let toIndex = presets.firstIndex(where: { $0.id == targetID }) else { return }
+        presets.move(
+            fromOffsets: IndexSet(integer: fromIndex),
+            toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex
+        )
+        save()
+    }
+
+    func movePresetToFirst(id: UUID) {
+        guard let idx = presets.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        let item = presets.remove(at: idx)
+        presets.insert(item, at: 0)
+        save()
+        showToast("已将「\(item.name)」移至最前")
+    }
+
     func toggleDefaultPreset(id: UUID) {
         guard let preset = presets.first(where: { $0.id == id }) else { return }
         if defaultPresetID == id {

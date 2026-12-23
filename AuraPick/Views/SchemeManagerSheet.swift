@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SchemeManagerSheet: View {
     @EnvironmentObject private var store: PresetStore
@@ -6,6 +7,8 @@ struct SchemeManagerSheet: View {
 
     @State private var editorMode: SchemeEditorSheet.Mode?
     @State private var pendingDeletePreset: RandomPreset?
+    @State private var isReordering: Bool = false
+    @State private var draggingPresetID: UUID?
 
     var body: some View {
         NavigationStack {
@@ -41,6 +44,13 @@ struct SchemeManagerSheet: View {
             .sheet(item: $editorMode) { mode in
                 SchemeEditorSheet(mode: mode)
                     .environmentObject(store)
+            }
+            .onChange(of: store.presets.count) { count in
+                if count <= 1 && isReordering {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+                        isReordering = false
+                    }
+                }
             }
             .alert(
                 "删除方案",
@@ -124,32 +134,67 @@ struct SchemeManagerSheet: View {
 
     private var schemesListSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("全部方案 (\(store.presets.count))")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("点星标可设/取消默认")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("全部方案 (\(store.presets.count))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(isReordering ? "长按拖动卡片，或点击上下箭头调整顺序" : "点星标设默认 · 长按拖动或点排序可调整顺序")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+
+                Spacer(minLength: 6)
+
+                if store.presets.count > 1 {
+                    Button {
+                        Haptics.selection()
+                        draggingPresetID = nil
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            isReordering.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isReordering ? "checkmark" : "arrow.up.arrow.down")
+                                .font(.caption2.weight(.bold))
+                            Text(isReordering ? "完成" : "排序")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(isReordering ? Color.white : store.activePreset.theme.primary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule().fill(
+                                isReordering
+                                    ? AnyShapeStyle(store.activePreset.theme.gradient)
+                                    : AnyShapeStyle(store.activePreset.theme.primary.opacity(0.12))
+                            )
+                        )
+                    }
+                    .buttonStyle(TactileScaleButtonStyle())
+                }
             }
             .padding(.horizontal, 4)
 
             LazyVStack(spacing: 12) {
-                ForEach(store.presets) { preset in
-                    schemeRow(for: preset)
+                ForEach(Array(store.presets.enumerated()), id: \.element.id) { index, preset in
+                    schemeRow(for: preset, at: index)
                 }
             }
         }
     }
 
-    private func schemeRow(for preset: RandomPreset) -> some View {
+    private func schemeRow(for preset: RandomPreset, at index: Int) -> some View {
         let isActive = preset.id == store.activePresetID
         let isDefault = store.isDefault(preset)
+        let canMoveUp = index > 0
+        let canMoveDown = index < store.presets.count - 1
 
         return HStack(spacing: 12) {
             Button {
+                guard !isReordering else { return }
                 Haptics.selection()
+                draggingPresetID = nil
                 store.selectPreset(preset.id)
                 dismiss()
             } label: {
@@ -209,58 +254,131 @@ struct SchemeManagerSheet: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                Haptics.selection()
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
-                    store.toggleDefaultPreset(id: preset.id)
-                }
-            } label: {
-                Image(systemName: isDefault ? "star.fill" : "star")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isDefault ? Color.orange : Color.secondary)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle().fill(isDefault ? Color.orange.opacity(0.16) : Color.primary.opacity(0.05))
-                    )
-            }
-            .buttonStyle(TactileScaleButtonStyle())
-            .accessibilityLabel(isDefault ? "取消默认方案" : "设为默认方案")
+            if isReordering {
+                HStack(spacing: 6) {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            store.movePreset(id: preset.id, direction: -1)
+                        }
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(canMoveUp ? Color.primary : Color.secondary.opacity(0.32))
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(TactileScaleButtonStyle(scale: 0.9))
+                    .disabled(!canMoveUp)
+                    .accessibilityLabel("上移方案")
 
-            Menu {
-                Button {
-                    editorMode = .edit(preset)
-                } label: {
-                    Label("重命名与外观", systemImage: "pencil")
-                }
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            store.movePreset(id: preset.id, direction: 1)
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(canMoveDown ? Color.primary : Color.secondary.opacity(0.32))
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(TactileScaleButtonStyle(scale: 0.9))
+                    .disabled(!canMoveDown)
+                    .accessibilityLabel("下移方案")
 
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 32)
+                }
+            } else {
                 Button {
                     Haptics.selection()
-                    store.toggleDefaultPreset(id: preset.id)
-                } label: {
-                    Label(isDefault ? "取消默认启动" : "设为默认启动", systemImage: isDefault ? "star.slash" : "star.fill")
-                }
-
-                Button {
-                    Haptics.light()
-                    store.duplicatePreset(id: preset.id)
-                } label: {
-                    Label("复制方案", systemImage: "plus.square.on.square")
-                }
-
-                if store.presets.count > 1 {
-                    Divider()
-                    Button(role: .destructive) {
-                        pendingDeletePreset = preset
-                    } label: {
-                        Label("删除方案", systemImage: "trash")
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                        store.toggleDefaultPreset(id: preset.id)
                     }
+                } label: {
+                    Image(systemName: isDefault ? "star.fill" : "star")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isDefault ? Color.orange : Color.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            Circle().fill(isDefault ? Color.orange.opacity(0.16) : Color.primary.opacity(0.05))
+                        )
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 36)
-                    .background(Circle().fill(Color.primary.opacity(0.05)))
+                .buttonStyle(TactileScaleButtonStyle())
+                .accessibilityLabel(isDefault ? "取消默认方案" : "设为默认方案")
+
+                Menu {
+                    Button {
+                        editorMode = .edit(preset)
+                    } label: {
+                        Label("重命名与外观", systemImage: "pencil")
+                    }
+
+                    Button {
+                        Haptics.selection()
+                        store.toggleDefaultPreset(id: preset.id)
+                    } label: {
+                        Label(isDefault ? "取消默认启动" : "设为默认启动", systemImage: isDefault ? "star.slash" : "star.fill")
+                    }
+
+                    Button {
+                        Haptics.light()
+                        store.duplicatePreset(id: preset.id)
+                    } label: {
+                        Label("复制方案", systemImage: "plus.square.on.square")
+                    }
+
+                    if store.presets.count > 1 {
+                        Divider()
+                        if canMoveUp {
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                    store.movePreset(id: preset.id, direction: -1)
+                                }
+                            } label: {
+                                Label("上移一位", systemImage: "arrow.up")
+                            }
+                        }
+                        if canMoveDown {
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                    store.movePreset(id: preset.id, direction: 1)
+                                }
+                            } label: {
+                                Label("下移一位", systemImage: "arrow.down")
+                            }
+                        }
+                        if canMoveUp {
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                                    store.movePresetToFirst(id: preset.id)
+                                }
+                            } label: {
+                                Label("置顶方案", systemImage: "arrow.up.to.line")
+                            }
+                        }
+
+                        Divider()
+                        Button(role: .destructive) {
+                            pendingDeletePreset = preset
+                        } label: {
+                            Label("删除方案", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 36)
+                        .background(Circle().fill(Color.primary.opacity(0.05)))
+                }
             }
         }
         .padding(14)
@@ -271,6 +389,19 @@ struct SchemeManagerSheet: View {
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(isActive ? preset.theme.primary.opacity(0.55) : Color.clear, lineWidth: 1.4)
+        )
+        .onDrag {
+            draggingPresetID = preset.id
+            Haptics.light()
+            return NSItemProvider(object: preset.id.uuidString as NSString)
+        }
+        .onDrop(
+            of: [.plainText],
+            delegate: SchemeReorderDropDelegate(
+                targetID: preset.id,
+                store: store,
+                draggingID: $draggingPresetID
+            )
         )
     }
 
