@@ -30,7 +30,17 @@ jobs:
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+            rm -rf /tmp/xcodegen-dist && mkdir -p /tmp/xcodegen-dist
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+            XCODEGEN_BIN="$(find /tmp/xcodegen-dist -type f -name xcodegen | head -n 1)"
+            if [ -n "$XCODEGEN_BIN" ]; then
+              chmod +x "$XCODEGEN_BIN"
+              echo "$(dirname "$XCODEGEN_BIN")" >> "$GITHUB_PATH"
+              "$XCODEGEN_BIN" --version
+            else
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+            fi
           fi
 
       - name: Compute Version & Generate Xcode Project
