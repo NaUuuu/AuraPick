@@ -16,7 +16,7 @@ permissions:
 jobs:
   build-ipa:
     name: Build AuraPick.ipa (arm64)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout Repository
