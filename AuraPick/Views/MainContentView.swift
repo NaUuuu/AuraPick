@@ -403,6 +403,7 @@ struct MainContentView: View {
             }
         }
         .modifier(ConditionalGlassChipModifier(applyGlass: !isSelected))
+        .contentShape([.interaction, .dragPreview, .contextMenuPreview], Capsule())
         .onDrag {
             draggingPresetID = item.id
             Haptics.light()

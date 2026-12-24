@@ -390,6 +390,7 @@ struct SchemeManagerSheet: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(isActive ? preset.theme.primary.opacity(0.55) : Color.clear, lineWidth: 1.4)
         )
+        .contentShape([.interaction, .dragPreview], RoundedRectangle(cornerRadius: 24, style: .continuous))
         .onDrag {
             draggingPresetID = preset.id
             Haptics.light()
