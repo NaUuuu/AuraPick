@@ -200,7 +200,12 @@ struct LiquidGlassCapsuleModifier: ViewModifier {
         let isDark = colorScheme == .dark
         let topBorder: Color = isDark ? .white.opacity(0.30) : .white.opacity(0.95)
         let bottomBorder: Color = isDark ? .white.opacity(0.08) : .black.opacity(0.07)
-        let shadowColor: Color = isDark ? .black.opacity(0.30) : Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.08)
+        let ambientShadow: Color = isDark
+            ? Color.black.opacity(0.20)
+            : Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.055)
+        let contactShadow: Color = isDark
+            ? Color.black.opacity(0.12)
+            : Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.025)
 
         return content
             .background(
@@ -225,7 +230,8 @@ struct LiquidGlassCapsuleModifier: ViewModifier {
                         lineWidth: 0.85
                     )
             )
-            .shadow(color: shadowColor, radius: 12, x: 0, y: 5)
+            .shadow(color: ambientShadow, radius: 8, x: 0, y: 3)
+            .shadow(color: contactShadow, radius: 2, x: 0, y: 1)
     }
 }
 
@@ -288,6 +294,31 @@ extension View {
         } else {
             self
         }
+    }
+}
+
+struct AdaptiveGlassContainer<Content: View>: View {
+    let spacing: CGFloat
+    let content: () -> Content
+
+    init(spacing: CGFloat = 8, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    @ViewBuilder
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
     }
 }
 

@@ -246,56 +246,62 @@ struct MainContentView: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 9) {
-                        ForEach(Array(store.presets.enumerated()), id: \.element.id) { index, item in
-                            schemeSwitcherChip(for: item, at: index, scrollProxy: proxy)
-                                .id(item.id)
-                        }
-
-                        if !isReorderingSchemes {
-                            Button {
-                                Haptics.light()
-                                showQuickCreateScheme = true
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 12, weight: .bold))
-                                    Text("新方案")
-                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                }
-                                .foregroundStyle(theme.primary)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 9)
-                                .liquidGlassCapsule(tint: theme.primary.opacity(0.08))
+                    AdaptiveGlassContainer(spacing: 8) {
+                        HStack(spacing: 10) {
+                            ForEach(Array(store.presets.enumerated()), id: \.element.id) { index, item in
+                                schemeSwitcherChip(for: item, at: index, scrollProxy: proxy)
+                                    .id(item.id)
                             }
-                            .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
 
-                            if store.presets.count > 1 {
+                            if !isReorderingSchemes {
                                 Button {
-                                    Haptics.selection()
-                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                                        isReorderingSchemes = true
-                                    }
+                                    Haptics.light()
+                                    showQuickCreateScheme = true
                                 } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "arrow.left.arrow.right")
-                                            .font(.system(size: 11, weight: .bold))
-                                        Text("排序")
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 12, weight: .bold))
+                                        Text("新方案")
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                                     }
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 12)
+                                    .foregroundStyle(theme.primary)
+                                    .padding(.horizontal, 13)
                                     .padding(.vertical, 9)
-                                    .liquidGlassCapsule()
+                                    .liquidGlassCapsule(tint: theme.primary.opacity(0.08))
                                 }
                                 .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
-                                .accessibilityLabel("调整方案顺序")
+
+                                if store.presets.count > 1 {
+                                    Button {
+                                        Haptics.selection()
+                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                                            isReorderingSchemes = true
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "arrow.left.arrow.right")
+                                                .font(.system(size: 11, weight: .bold))
+                                            Text("排序")
+                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                        }
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 9)
+                                        .liquidGlassCapsule()
+                                    }
+                                    .buttonStyle(TactileScaleButtonStyle(scale: 0.95))
+                                    .accessibilityLabel("调整方案顺序")
+                                }
                             }
                         }
                     }
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
                 }
+                .padding(.horizontal, -18)
+                .padding(.top, -6)
+                .padding(.bottom, -10)
                 .onChange(of: store.activePresetID) { targetID in
                     withAnimation(.easeInOut(duration: 0.3)) {
                         proxy.scrollTo(targetID, anchor: .center)
@@ -399,7 +405,29 @@ struct MainContentView: View {
             if isSelected {
                 Capsule()
                     .fill(item.theme.gradient)
-                    .shadow(color: item.theme.primary.opacity(0.32), radius: 8, y: 3)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.75
+                            )
+                    )
+                    .shadow(
+                        color: item.theme.primary.opacity(colorScheme == .dark ? 0.22 : 0.14),
+                        radius: 10,
+                        x: 0,
+                        y: 4
+                    )
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.16 : 0.04),
+                        radius: 3,
+                        x: 0,
+                        y: 1
+                    )
             }
         }
         .modifier(ConditionalGlassChipModifier(applyGlass: !isSelected))
